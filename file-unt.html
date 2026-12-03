@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Delta Executor Bridge</title>
+    <style>
+        body {
+            font-family: sans-serif;
+            background-color: #1e1e1e;
+            color: #fff;
+            padding: 20px;
+            max-width: 800px;
+            margin: 0 auto;
+        }
+        h1 {
+            font-size: 1.5rem;
+            margin-bottom: 20px;
+            color: #4fc3f7;
+        }
+        textarea {
+            width: 100%;
+            height: 300px;
+            background: #121212;
+            color: #e0e0e0;
+            border: 1px solid #444;
+            border-radius: 4px;
+            padding: 10px;
+            font-family: monospace;
+            font-size: 14px;
+            box-sizing: border-box;
+            resize: vertical;
+        }
+        button {
+            margin-top: 10px;
+            padding: 10px 20px;
+            background: #4fc3f7;
+            color: #000;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            font-weight: bold;
+            font-size: 16px;
+        }
+        button:hover {
+            background: #81d4fa;
+        }
+        #status {
+            margin-top: 10px;
+            font-size: 0.9rem;
+            color: #888;
+        }
+        .console {
+            margin-top: 20px;
+            background: #000;
+            border: 1px solid #333;
+            border-radius: 4px;
+            padding: 10px;
+            height: 200px;
+            overflow-y: scroll;
+            font-family: monospace;
+            font-size: 13px;
+        }
+        .log-entry { margin-bottom: 5px; }
+        .log-info { color: #e0e0e0; }
+        .log-warn { color: #ffb300; }
+        .log-error { color: #f44336; }
+        .log-system { color: #4fc3f7; }
+    </style>
+</head>
+<body>
+
+    <h1>Delta Executor Bridge</h1>
+
+    <textarea id="codeInput" placeholder="--enter ur script"></textarea>
+    
+    <button onclick="executeCode()">Execute</button>
+    <div id="status">Waiting for executors...</div>
+
+    <div id="console" class="console">
+        <div class="log-entry log-system">[System] Waiting for connection...</div>
+    </div>
+
+    <script>
+        let ws;
+        let executorCount = 0;
+
+        function connectWebSocket() {
+            const protocol = window.location.protocol === 'https:' ? 'wss://' : 'ws://';
+            const host = window.location.host;
+            const wsUrl = `${protocol}${host}/`;
+            
+            ws = new WebSocket(wsUrl);
+
+            ws.onopen = () => {
+                console.log('Connected to Bridge Server');
+                addLog('Connected to Bridge Server.', 'system');
+            };
+
+            ws.onmessage = (event) => {
+                const data = JSON.parse(event.data);
+                handleServerMessage(data);
+            };
+
+            ws.onclose = () => {
+                addLog('Disconnected from server. Reconnecting in 3s...', 'error');
+                setTimeout(connectWebSocket, 3000);
+            };
+        }
+
+        function handleServerMessage(data) {
+            switch (data.type) {
+                case 'executor_online':
+                    executorCount++;
+                    updateStatus();
+                    addLog(`Executor online: ${data.name}`, 'system');
+                    break;
+                case 'executor_offline':
+                    executorCount = Math.max(0, executorCount - 1);
+                    updateStatus();
+                    addLog(`Executor offline: ${data.name}`, 'system');
+                    break;
+                case 'executor_output':
+                    addLog(data.payload, data.level);
+                    break;
+            }
+        }
+
+        function addLog(message, level = 'info') {
+            const consoleEl = document.getElementById('console');
+            const entry = document.createElement('div');
+            entry.className = `log-entry log-${level}`;
+            entry.textContent = `[${new Date().toLocaleTimeString()}] ${message}`;
+            consoleEl.appendChild(entry);
+            consoleEl.scrollTop = consoleEl.scrollHeight;
+        }
+
+        function updateStatus() {
+            const statusEl = document.getElementById('status');
+            if (executorCount > 0) {
+                statusEl.textContent = `${executorCount} executor(s) connected.`;
+                statusEl.style.color = '#4caf50';
+            } else {
+                statusEl.textContent = 'Waiting for executors...';
+                statusEl.style.color = '#888';
+            }
+        }
+
+        async function executeCode() {
+            const code = document.getElementById('codeInput').value.trim();
+            if (!code) return;
+
+            try {
+                const response = await fetch('/api/execute', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ code: code })
+                });
+                const result = await response.json();
+                if (result.success) {
+                    addLog(`Code sent to ${result.sentCount} executor(s).`, 'system');
+                } else {
+                    addLog(`Failed to send code: ${result.error}`, 'error');
+                }
+            } catch (err) {
+                addLog(`Error sending code: ${err.message}`, 'error');
+            }
+        }
+
+        // Initial connection
+        connectWebSocket();
+    </script>
+</body>
+</html>
